@@ -17,6 +17,7 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 
+from .explain import Lookup, explain
 from .references import (
     action_entities,
     most_common,
@@ -39,6 +40,7 @@ class RunbookItem:
     area_source: str | None
     entities: list[str] = field(default_factory=list)
     last_triggered: str | None = None
+    explanation: dict[str, Any] = field(default_factory=dict)
 
 
 def _entity_area(
@@ -60,13 +62,39 @@ def _component_entities(hass: HomeAssistant, domain: str) -> list[Any]:
     return list(entities) if entities is not None else []
 
 
+def _lookup(
+    hass: HomeAssistant,
+    ent_reg: er.EntityRegistry,
+    dev_reg: dr.DeviceRegistry,
+    area_names: dict[str, str],
+    self_entity_id: str,
+) -> Lookup:
+    def name(entity_id: str) -> str | None:
+        if state := hass.states.get(entity_id):
+            return state.name
+        entry = ent_reg.async_get(entity_id)
+        return (entry.name or entry.original_name) if entry else None
+
+    def area(entity_id: str) -> str | None:
+        area_id = _entity_area(entity_id, ent_reg, dev_reg)
+        return area_names.get(area_id) if area_id else None
+
+    def state(entity_id: str) -> str | None:
+        current = hass.states.get(entity_id)
+        return current.state if current else None
+
+    return Lookup(name=name, area=area, state=state, self_entity_id=self_entity_id)
+
+
 def _collect_items(
     hass: HomeAssistant,
     domain: str,
     ent_reg: er.EntityRegistry,
     dev_reg: dr.DeviceRegistry,
+    area_names: dict[str, str],
 ) -> list[RunbookItem]:
     items: list[RunbookItem] = []
+    language = hass.config.language or "en"
     for entity in _component_entities(hass, domain):
         config: dict[str, Any] = dict(getattr(entity, "raw_config", None) or {})
         entity_id: str = entity.entity_id
@@ -103,6 +131,11 @@ def _collect_items(
                 area_source=area_source,
                 entities=entities,
                 last_triggered=last.isoformat() if hasattr(last, "isoformat") else last,
+                explanation=explain(
+                    config,
+                    _lookup(hass, ent_reg, dev_reg, area_names, entity_id),
+                    language,
+                ).as_dict(),
             )
         )
     items.sort(key=lambda item: item.name.casefold())
@@ -131,8 +164,9 @@ def collect(hass: HomeAssistant) -> dict[str, Any]:
         key=lambda a: a["name"].casefold(),
     )
 
-    automations = _collect_items(hass, "automation", ent_reg, dev_reg)
-    scripts = _collect_items(hass, "script", ent_reg, dev_reg)
+    area_names = {a["area_id"]: a["name"] for a in areas}
+    automations = _collect_items(hass, "automation", ent_reg, dev_reg, area_names)
+    scripts = _collect_items(hass, "script", ent_reg, dev_reg, area_names)
 
     hints: list[dict[str, str]] = []
     for item in automations:
@@ -142,6 +176,8 @@ def collect(hass: HomeAssistant) -> dict[str, Any]:
             hints.append({"entity_id": item.entity_id, "kind": "no_description"})
         if not item.enabled:
             hints.append({"entity_id": item.entity_id, "kind": "disabled"})
+        if not item.explanation.get("complete", True):
+            hints.append({"entity_id": item.entity_id, "kind": "not_explained"})
 
     return {
         "language": hass.config.language,

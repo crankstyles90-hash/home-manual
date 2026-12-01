@@ -81,6 +81,9 @@ async def test_overview(hass: HomeAssistant, hass_ws_client: Any) -> None:
     assert morning["area_source"] == "derived"
     assert morning["area_id"] == data["areas"][0]["area_id"]
     assert morning["description"] == "Öffnet die Rollläden."
+    assert morning["explanation"]["complete"] is True
+    assert morning["explanation"]["rules"][0]["when"] == ["wenn das Ereignis „morning“ eintritt"]
+    assert morning["explanation"]["rules"][0]["then"][0].endswith("öffnet sich")
 
     loose = by_name["Ohne Raum"]
     assert loose["area_id"] is None

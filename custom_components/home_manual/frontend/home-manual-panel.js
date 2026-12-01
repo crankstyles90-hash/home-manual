@@ -25,8 +25,16 @@ const STRINGS = {
     hint_no_area: "ohne Raum",
     hint_no_description: "ohne Beschreibung",
     hint_disabled: "ausgeschaltet",
+    hint_not_explained: "nur teilweise erklärt",
+    when: "Wann",
+    onlyIf: "Nur wenn",
+    then: "Was passiert",
+    note: "Notiz",
+    partly: "teilweise erklärt",
+    or: "oder",
+    and: "und",
     preview:
-      "Vorschau: Die Klartext-Sätze kommen in Version 0.1. Bis dahin zeigt das Hausbuch die Beschreibung, die du in der Automation hinterlegt hast.",
+      "Das Hausbuch erklärt jede Automation automatisch in einfachen Worten. Wo es etwas noch nicht versteht, steht das ehrlich dabei.",
   },
   en: {
     title: "Home Manual",
@@ -51,8 +59,16 @@ const STRINGS = {
     hint_no_area: "without an area",
     hint_no_description: "without a description",
     hint_disabled: "turned off",
+    hint_not_explained: "only partly explained",
+    when: "When",
+    onlyIf: "Only if",
+    then: "What happens",
+    note: "Note",
+    partly: "partly explained",
+    or: "or",
+    and: "and",
     preview:
-      "Preview: plain-language sentences arrive in version 0.1. Until then the manual shows the description stored in each automation.",
+      "The manual explains every automation in plain words. Where it does not understand something yet, it says so.",
   },
 };
 
@@ -110,15 +126,51 @@ class HomeManualPanel extends HTMLElement {
     })}`;
   }
 
+  _joinWords(items, word) {
+    const list = items.filter(Boolean);
+    if (list.length <= 1) return list.join("");
+    return `${list.slice(0, -1).join(", ")} ${word} ${list[list.length - 1]}`;
+  }
+
+  _cap(text) {
+    return text ? text[0].toUpperCase() + text.slice(1) : text;
+  }
+
+  _rules(explanation) {
+    const t = this._t;
+    const rules = explanation?.rules || [];
+    return rules
+      .map((rule) => {
+        const rows = [];
+        if (rule.when?.length)
+          rows.push(`<dt>${esc(t.when)}</dt><dd>${esc(this._cap(this._joinWords(rule.when, t.or)))}</dd>`);
+        if (rule.only_if?.length)
+          rows.push(`<dt>${esc(t.onlyIf)}</dt><dd>${esc(this._cap(this._joinWords(rule.only_if, t.and)))}</dd>`);
+        if (rule.then?.length)
+          rows.push(
+            `<dt>${esc(t.then)}</dt><dd>${
+              rule.then.length === 1
+                ? esc(rule.then[0])
+                : `<ol>${rule.then.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`
+            }</dd>`,
+          );
+        return rows.length ? `<dl class="rule">${rows.join("")}</dl>` : "";
+      })
+      .join("");
+  }
+
   _item(item) {
     const t = this._t;
     const meta = [];
     if (!item.enabled) meta.push(`<span class="badge off">${esc(t.off)}</span>`);
     if (item.area_source === "derived") meta.push(`<span class="badge">${esc(t.derived)}</span>`);
+    if (item.explanation && item.explanation.complete === false)
+      meta.push(`<span class="badge warn">${esc(t.partly)}</span>`);
     return `
       <li class="item ${item.enabled ? "" : "disabled"}">
         <div class="name">${esc(item.name)} ${meta.join(" ")}</div>
-        ${item.description ? `<div class="desc">${esc(item.description)}</div>` : ""}
+        ${this._rules(item.explanation)}
+        ${item.description ? `<div class="desc"><b>${esc(t.note)}:</b> ${esc(item.description)}</div>` : ""}
         <div class="when">${esc(this._formatDate(item.last_triggered))}</div>
       </li>`;
   }
@@ -219,7 +271,13 @@ class HomeManualPanel extends HTMLElement {
         .item:first-child { border-top: none; }
         .item.disabled { opacity: .6; }
         .name { font-weight: 500; }
-        .desc { margin-top: 2px; }
+        .desc { margin-top: 6px; font-size: 13px; color: var(--secondary-text-color); }
+        .rule { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0 0; }
+        .rule + .rule { border-top: 1px dashed var(--divider-color); padding-top: 6px; }
+        .rule dt { color: var(--secondary-text-color); font-size: 13px; }
+        .rule dd { margin: 0; }
+        .rule ol { margin: 0; padding-left: 18px; }
+        .badge.warn { color: var(--warning-color); border-color: var(--warning-color); }
         .when { font-size: 12px; margin-top: 2px; }
         .badge { font-size: 11px; font-weight: 400; border: 1px solid var(--divider-color); border-radius: 10px; padding: 1px 8px; }
         .badge.off { color: var(--error-color); border-color: var(--error-color); }
