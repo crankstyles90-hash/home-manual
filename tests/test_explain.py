@@ -319,8 +319,11 @@ def test_unknown_blocks_are_reported_not_guessed() -> None:
         }
     )
     assert not result.complete
-    assert result.unknown == ["trigger:mqtt", "action:vacuum.start"]
+    assert result.unknown == ["trigger:mqtt"]
     assert "noch nicht erklären" in result.rules[0].when[0]
+    # An unknown action is still named factually, never guessed.
+    assert result.partial == ["action:vacuum.start"]
+    assert result.rules[0].then == ["Für Robot wird die Aktion „start“ ausgeführt"]
 
 
 def test_script_sequence() -> None:
@@ -421,3 +424,75 @@ def test_trigger_condition_inside_choose() -> None:
     )
     assert result.complete
     assert result.rules[0].then[1] == "Wenn es durch „a“ ausgelöst wurde: Treppenhaus geht an"
+
+
+def test_consecutive_same_actions_are_merged_and_deduplicated() -> None:
+    covers = ["cover.bath", "cover.kitchen", "cover.living", "cover.wc"]
+    result = run(
+        {
+            "triggers": [{"trigger": "webhook", "webhook_id": "x"}],
+            "actions": [
+                *[{"action": "cover.close_cover", "target": {"entity_id": c}} for c in covers],
+                {"action": "notify.mobile_app_tablet", "data": {"message": "kiosk_a"}},
+                {"action": "notify.mobile_app_tablet", "data": {"message": "kiosk_b"}},
+            ],
+        }
+    )
+    assert result.rules[0].then == [
+        "4 Rollläden/Fenster in Bad, Küche, WC und Wohnzimmer schließen sich",
+        "Tablet bekommt einen Steuerbefehl",
+    ]
+
+
+def test_or_of_same_state_is_merged() -> None:
+    result = run(
+        {
+            "triggers": [{"trigger": "webhook", "webhook_id": "x"}],
+            "actions": [
+                {
+                    "choose": [
+                        {
+                            "conditions": [
+                                {
+                                    "condition": "or",
+                                    "conditions": [
+                                        {"condition": "state", "entity_id": e, "state": ["opening"]}
+                                        for e in ["cover.bath", "cover.wc"]
+                                    ],
+                                }
+                            ],
+                            "sequence": [
+                                {
+                                    "action": "cover.stop_cover",
+                                    "target": {"entity_id": ["cover.bath", "cover.wc"]},
+                                }
+                            ],
+                        }
+                    ]
+                }
+            ],
+        }
+    )
+    assert result.rules[0].then == [
+        "Wenn eines von Rollladen Bad und Rollladen WC „fährt auf“ ist:"
+        " Rollladen Bad und Rollladen WC halten an"
+    ]
+
+
+def test_templated_targets_and_device_tracker_names() -> None:
+    NAMES["device_tracker.phone_of_sam_2"] = "Phone of Sam (2)"
+    result = run(
+        {
+            "sequence": [
+                {"condition": "template", "value_template": "{{ x }}"},
+                {"action": "cover.stop_cover", "target": {"entity_id": "{{ covers }}"}},
+                {"action": "notify.mobile_app_phone_of_sam_2", "data": {"message": "hi"}},
+            ]
+        }
+    )
+    assert result.complete
+    assert result.rules[0].then == [
+        "Nur weiter, wenn eine selbst geschriebene Bedingung erfüllt ist",
+        "Die übergebenen Geräte halten an",
+        "Eine Nachricht geht an Phone of Sam",
+    ]

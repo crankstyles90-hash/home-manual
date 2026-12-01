@@ -68,6 +68,12 @@ T: dict[str, dict[str, str]] = {
         "trigger_template": "wenn eine selbst geschriebene Regel zutrifft",
         # conditions
         "cond_state": "{name} „{state}“ ist|{name} „{state}“ sind",
+        "cond_state_any": "eines von {name} „{state}“ ist",
+        "chosen": "die übergebenen Geräte",
+        "service_generic": "die Aktion „{verb}“ von {domain} wird ausgeführt",
+        "service_generic_target": "für {names} wird die Aktion „{verb}“ ausgeführt",
+        "only_continue": "nur weiter, wenn {cond}",
+        "delay_short": "kurz warten",
         "cond_time_between": "zwischen {after} und {before} Uhr",
         "cond_time_after": "nach {after} Uhr",
         "cond_time_before": "vor {before} Uhr",
@@ -194,6 +200,12 @@ T: dict[str, dict[str, str]] = {
         "trigger_unknown": "by a trigger the manual cannot explain yet ({kind})",
         "trigger_template": "when a custom-written rule applies",
         "cond_state": "{name} is “{state}”|{name} are “{state}”",
+        "cond_state_any": "one of {name} is “{state}”",
+        "chosen": "the devices passed in",
+        "service_generic": "the action “{verb}” of {domain} runs",
+        "service_generic_target": "the action “{verb}” runs for {names}",
+        "only_continue": "continue only if {cond}",
+        "delay_short": "wait briefly",
         "cond_time_between": "between {after} and {before}",
         "cond_time_after": "after {after}",
         "cond_time_before": "before {before}",
@@ -584,7 +596,11 @@ class _Explainer:
             names, _ = self.names(entities)
             return self.w("cond_zone", name=names, zone=self.name(cond.get("zone", "zone.home")))
         if kind in ("and", "or"):
-            return self.join(self.conditions(_as_list(cond.get("conditions"))), kind)
+            subs = _as_list(cond.get("conditions"))
+            merged = self._merge_states(subs, kind)
+            if merged:
+                return merged
+            return self.join(self.conditions(subs), kind)
         if kind == "not":
             inner = self.join(self.conditions(_as_list(cond.get("conditions"))), "or")
             return self.w("cond_not", inner=inner)
@@ -594,14 +610,30 @@ class _Explainer:
         self.miss(f"condition:{kind}")
         return self.w("cond_unknown", kind=kind)
 
+    def _merge_states(self, subs: list[Any], kind: str) -> str | None:
+        """'A is opening or B is opening' -> 'one of A and B is opening'."""
+        if len(subs) < 2 or not all(
+            isinstance(c, dict) and c.get("condition") == "state" and "for" not in c for c in subs
+        ):
+            return None
+        states = {tuple(map(str, _as_list(c.get("state")))) for c in subs}
+        if len(states) != 1:
+            return None
+        entities = [e for c in subs for e in self.targets(c)]
+        names, plural = self.names(entities)
+        state = self.join([self.state_word(x) for x in next(iter(states))], "or")
+        if kind == "or":
+            return self.w("cond_state_any", name=names, state=state)
+        return self.w("cond_state", plural, name=names, state=state)
+
     # -- actions ----------------------------------------------------------
 
     def actions(self, steps: Any) -> list[str]:
         sentences: list[str] = []
-        for step in _as_list(steps):
+        for step in _merge_steps(_as_list(steps)):
             if isinstance(step, dict):
                 sentence = self.action(step)
-                if sentence:
+                if sentence and (not sentences or sentences[-1] != sentence):
                     sentences.append(sentence)
         return sentences
 
@@ -609,6 +641,9 @@ class _Explainer:
         if "action" in step or "service" in step:
             return self.service(step)
         if "delay" in step:
+            seconds = _seconds(step["delay"])
+            if seconds is not None and seconds < 1:
+                return self.t["delay_short"]
             return self.w("delay", dur=self.duration(step["delay"]))
         if "wait_for_trigger" in step or "wait_template" in step:
             timeout = step.get("timeout")
@@ -637,9 +672,10 @@ class _Explainer:
             return "; ".join(self.actions(step["sequence"]))
         if "stop" in step:
             return self.t["stop_run"]
-        if "variables" in step or "condition" in step:
-            # Variables are internal; an inline condition just gates the rest.
-            return "" if "variables" in step else self.condition(step)
+        if "variables" in step:
+            return ""  # internal bookkeeping, nothing happens in the home
+        if "condition" in step:
+            return self.w("only_continue", cond=self.condition(step))
         kind = next(iter(step), "?")
         self.miss(f"action:{kind}")
         return self.w("action_unknown", kind=kind)
@@ -674,8 +710,11 @@ class _Explainer:
             return self.t["shell"]
         if domain == "persistent_notification" and verb == "create":
             return self.t["ha_notification"]
-        if domain == "counter" and entities:
+        if domain == "counter" and (entities or _has_template_target(step)):
             names, plural = self.names(entities)
+            if not names:
+                self.vague("action:template_target")
+                names, plural = self.t["chosen"], True
             key = (
                 "counter_up"
                 if verb == "increment"
@@ -689,6 +728,9 @@ class _Explainer:
             return self.t["reload"]
         if domain == "scene" and verb == "turn_on":
             names, plural = self.names(entities)
+            if not names:
+                self.vague("action:template_target")
+                names, plural = "…", False
             return self.w("scene", plural, names=names)
         if domain == "script":
             ids = entities if verb in ("turn_on", "toggle") else [service]
@@ -704,9 +746,12 @@ class _Explainer:
             return self.w(key, plural, names=names)
 
         names, plural = self.names(entities)
+        if not names and _has_template_target(step):
+            self.vague("action:template_target")
+            names, plural = self.t["chosen"], True
         if not names:
-            self.miss(f"action:{service}")
-            return self.w("action_unknown", kind=service)
+            self.vague(f"action:{service}")
+            return self.w("service_generic", verb=verb.replace("_", " "), domain=_pretty(domain))
 
         key = {
             "turn_on": "on",
@@ -739,14 +784,15 @@ class _Explainer:
             return self.w("media", plural, names=names)
         if key:
             return self.w(key, plural, names=names)
-        self.miss(f"action:{service}")
-        return self.w("action_unknown", kind=service)
+        self.vague(f"action:{service}")
+        return self.w("service_generic_target", names=names, verb=verb.replace("_", " "))
 
     def _notify_target(self, verb: str) -> str:
-        entity_like = f"notify.{verb}"
-        found = self.lu.name(entity_like)
-        if found:
-            return found
+        device = verb.removeprefix("mobile_app_")
+        for candidate in (f"notify.{verb}", f"device_tracker.{device}"):
+            found = self.lu.name(candidate)
+            if found:
+                return re.sub(r"\s*\(\d+\)$", "", found)
         label = verb.removeprefix("mobile_app_").replace("_", " ").strip()
         label = re.sub(r"\s+\d+$", "", label)  # "iphone von tim 2" -> "iphone von tim"
         return label[:1].upper() + label[1:] if label else verb
@@ -813,6 +859,54 @@ class _Explainer:
             ]
             branches.append(([by_id[i] for i in ids], rest, _as_list(option.get("sequence"))))
         return branches or None
+
+
+_MERGE_SKIP = {"target", "entity_id", "metadata", "alias", "enabled"}
+
+
+def _merge_steps(steps: list[Any]) -> list[Any]:
+    """Merge consecutive calls of the same action with the same data.
+
+    Four "close window X" steps become one "close windows X, Y, Z, W".
+    """
+    merged: list[Any] = []
+    for step in steps:
+        prev = merged[-1] if merged else None
+        if (
+            isinstance(step, dict)
+            and isinstance(prev, dict)
+            and (step.get("action") or step.get("service"))
+            and (step.get("action") or step.get("service"))
+            == (prev.get("action") or prev.get("service"))
+            and {k: v for k, v in step.items() if k not in _MERGE_SKIP}
+            == {k: v for k, v in prev.items() if k not in _MERGE_SKIP}
+        ):
+            ids = _as_list((prev.get("target") or {}).get("entity_id")) + _as_list(
+                prev.get("entity_id")
+            )
+            ids += _as_list((step.get("target") or {}).get("entity_id")) + _as_list(
+                step.get("entity_id")
+            )
+            if ids and all(isinstance(i, str) and "{" not in i for i in ids):
+                combined = {k: v for k, v in prev.items() if k not in ("target", "entity_id")}
+                combined["target"] = {"entity_id": list(dict.fromkeys(ids))}
+                merged[-1] = combined
+                continue
+        merged.append(step)
+    return merged
+
+
+def _has_template_target(step: dict[str, Any]) -> bool:
+    for source in (step.get("target"), step.get("data"), step):
+        if isinstance(source, dict):
+            for value in _as_list(source.get("entity_id")):
+                if isinstance(value, str) and "{" in value:
+                    return True
+    return False
+
+
+def _pretty(domain: str) -> str:
+    return domain.replace("_", " ").capitalize()
 
 
 def _seconds(value: Any) -> float | None:
