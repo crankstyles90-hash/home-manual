@@ -214,14 +214,30 @@ def _scenes(
     return scenes
 
 
+def _all_devices(dev_reg: dr.DeviceRegistry) -> list[dr.DeviceEntry]:
+    """All device entries; works before and after HA 2026.11 changed the API."""
+    items = list(dev_reg.devices)
+    if items and isinstance(items[0], str):  # older HA: a mapping of id -> entry
+        return [entry for i in items if (entry := dev_reg.async_get(i))]
+    return items
+
+
+def _device_entry_ids(device: dr.DeviceEntry) -> list[str]:
+    """Config entry ids of a device (one since HA 2026.11, a set before)."""
+    single = getattr(device, "config_entry_id", None)
+    if single:
+        return [single]
+    return list(getattr(device, "config_entries", None) or [])
+
+
 def _devices(hass: HomeAssistant, dev_reg: dr.DeviceRegistry) -> list[dict[str, Any]]:
     """Physical and virtual devices for the device index."""
     devices = []
-    for device in dev_reg.devices.values():
+    for device in _all_devices(dev_reg):
         if device.disabled_by or device.entry_type == dr.DeviceEntryType.SERVICE:
             continue
         integrations = []
-        for entry_id in device.config_entries:
+        for entry_id in _device_entry_ids(device):
             if entry := hass.config_entries.async_get_entry(entry_id):
                 integrations.append(entry.title or entry.domain)
         devices.append(
@@ -282,7 +298,7 @@ def collect(hass: HomeAssistant) -> dict[str, Any]:
         "areas": areas,
         "counts": {
             "areas": len(areas),
-            "devices": len(dev_reg.devices),
+            "devices": len(_all_devices(dev_reg)),
             "entities": len(ent_reg.entities),
             "automations": len(automations),
             "scripts": len(scripts),

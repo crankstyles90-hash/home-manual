@@ -42,6 +42,7 @@ const STRINGS = {
     filter: "Suchen …",
     col_name: "Gerät",
     col_model: "Hersteller / Modell",
+    col_area: "Raum",
     col_integration: "Integration",
     em_intro:
       "Was tun, wenn Home Assistant ausfällt? Diese Seite wird mit ausgedruckt. Am besten einmal ausfüllen und das Blatt z. B. an den Sicherungskasten hängen.",
@@ -119,6 +120,7 @@ const STRINGS = {
     filter: "Search …",
     col_name: "Device",
     col_model: "Manufacturer / model",
+    col_area: "Area",
     col_integration: "Integration",
     em_intro:
       "What to do when Home Assistant is down? This page is printed with the manual. Fill it in once and pin it near the fuse box, for example.",
@@ -520,8 +522,9 @@ class HomeManualPanel extends HTMLElement {
         (areaName.get(a.area_id) || "~").localeCompare(areaName.get(b.area_id) || "~", this._lang) ||
         a.name.localeCompare(b.name, this._lang),
     );
+    const filled = chapters.filter((ch) => ch.controls.length || ch.scenes.length || ch.automations.length);
     const toc = [
-      ...chapters.map((ch) => ch.name),
+      ...filled.map((ch) => ch.name),
       ...(d.scripts.length ? [t.scriptsTitle] : []),
       t.emergencyTitle,
       t.deviceIndex,
@@ -541,7 +544,9 @@ class HomeManualPanel extends HTMLElement {
         .cover .meta { margin-top: 24pt; font-size: 11pt; color: #444; }
         .toc { page-break-after: always; }
         .toc ol { font-size: 12pt; line-height: 1.8; }
-        .chapter { page-break-before: always; }
+        .chapter { break-inside: avoid-page; margin-bottom: 14pt; }
+        .floor { break-before: page; }
+        .newpage { break-before: page; }
         ul.items { list-style: none; padding: 0; margin: 0; }
         .item { padding: 6pt 0; border-top: 1px solid #ddd; page-break-inside: avoid; }
         .name { font-weight: 600; }
@@ -562,23 +567,24 @@ class HomeManualPanel extends HTMLElement {
           ${esc(d.counts.automations)} ${esc(t.automations)} · ${esc(d.counts.scenes)} ${esc(t.scenes)}</div>
       </section>
       <section class="toc"><h2>${esc(t.toc)}</h2><ol>${toc.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></section>
-      ${chapters
-        .map((ch) => {
-          const floorHead = ch.floor && ch.floor !== lastFloor ? `<h2>${esc(ch.floor)}</h2>` : "";
+      ${filled
+        .map((ch, i) => {
+          const newFloor = ch.floor && ch.floor !== lastFloor;
           lastFloor = ch.floor;
-          return `<section class="chapter">${floorHead}<h3>${esc(ch.name)}</h3>${this._chapterBody(ch, true)}</section>`;
+          const head = newFloor ? `<h2 class="${i ? "floor" : ""}">${esc(ch.floor)}</h2>` : "";
+          return `${head}<section class="chapter"><h3>${esc(ch.name)}</h3>${this._chapterBody(ch, true)}</section>`;
         })
         .join("")}
       ${
         d.scripts.length
-          ? `<section class="chapter"><h3>${esc(t.scriptsTitle)}</h3><ul class="items">${d.scripts
+          ? `<section class="chapter newpage"><h3>${esc(t.scriptsTitle)}</h3><ul class="items">${d.scripts
               .map((i) => this._item(i, true))
               .join("")}</ul></section>`
           : ""
       }
       <section class="emergency"><h2>${esc(t.emergencyTitle)}</h2>${emergency}</section>
-      <section class="chapter"><h2>${esc(t.deviceIndex)}</h2>
-        <table><thead><tr><th>${esc(t.col_name)}</th><th>${esc(t.areas)}</th><th>${esc(t.col_model)}</th><th>${esc(t.col_integration)}</th></tr></thead>
+      <section class="newpage"><h2>${esc(t.deviceIndex)}</h2>
+        <table><thead><tr><th>${esc(t.col_name)}</th><th>${esc(t.col_area)}</th><th>${esc(t.col_model)}</th><th>${esc(t.col_integration)}</th></tr></thead>
         <tbody>${devices
           .map(
             (x) =>

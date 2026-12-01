@@ -84,3 +84,6 @@ jobs:
         with:
           node-version: "22"
       - run: node --check custom_components/home_manual/frontend/home-manual-panel.js
+      - run: npm install --no-save jsdom@24
+      - name: Render the panel headless with sample data
+        run: node scripts/check_panel.mjs custom_components/home_manual/frontend/home-manual-panel.js
