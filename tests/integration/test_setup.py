@@ -111,3 +111,62 @@ async def test_idle_script_counts_as_enabled(hass: HomeAssistant, hass_ws_client
     script = msg["result"]["scripts"][0]
     assert script["entity_id"] == "script.idle"
     assert script["enabled"] is True
+
+
+async def test_controls_scenes_and_devices(hass: HomeAssistant, hass_ws_client: Any) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "home_manual/overview"})
+    data = (await client.receive_json())["result"]
+    controls = {c["entity_id"]: c for c in data["controls"]}
+    assert controls["cover.demo_bedroom_cover"]["area_id"] == data["areas"][0]["area_id"]
+    assert isinstance(data["scenes"], list)
+    assert isinstance(data["devices"], list)
+    assert data["emergency"]["contacts"] == []
+    assert data["last_export"] is None
+    assert data["changed_since_export"] == []
+
+
+async def test_emergency_sheet_is_saved(hass: HomeAssistant, hass_ws_client: Any) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    sheet = {
+        "server_location": "Keller, Netzwerkschrank",
+        "without_ha": "Alle Lichtschalter",
+        "contacts": [{"name": "Benny", "role": "Elektriker", "phone": "0123"}],
+        "notes": "",
+    }
+    await client.send_json_auto_id({"type": "home_manual/save_emergency", "emergency": sheet})
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "home_manual/overview"})
+    data = (await client.receive_json())["result"]
+    assert data["emergency"] == sheet
+
+
+async def test_emergency_sheet_rejects_unknown_fields(
+    hass: HomeAssistant, hass_ws_client: Any
+) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id(
+        {"type": "home_manual/save_emergency", "emergency": {"evil": "x"}}
+    )
+    assert not (await client.receive_json())["success"]
+
+
+async def test_changes_since_last_printout(hass: HomeAssistant, hass_ws_client: Any) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "home_manual/mark_exported"})
+    assert (await client.receive_json())["success"]
+    await client.send_json_auto_id({"type": "home_manual/overview"})
+    data = (await client.receive_json())["result"]
+    assert data["last_export"]
+    assert data["changed_since_export"] == []
+
+    # Pretend the automation did not exist at printout time: it is now "new".
+    store = hass.data["home_manual"]["store"]
+    store.data["export"]["hashes"].pop("automation.ohne_raum")
+    await client.send_json_auto_id({"type": "home_manual/overview"})
+    data = (await client.receive_json())["result"]
+    assert data["changed_since_export"] == ["automation.ohne_raum"]

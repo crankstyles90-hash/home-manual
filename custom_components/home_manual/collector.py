@@ -6,9 +6,11 @@ The collector only reads. It never changes the configuration.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
+import json
 from typing import Any
 
-from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -41,6 +43,8 @@ class RunbookItem:
     entities: list[str] = field(default_factory=list)
     last_triggered: str | None = None
     explanation: dict[str, Any] = field(default_factory=dict)
+    #: Fingerprint of the configuration, to spot changes between printouts.
+    config_hash: str = ""
 
 
 def _entity_area(
@@ -83,7 +87,11 @@ def _lookup(
         current = hass.states.get(entity_id)
         return current.state if current else None
 
-    return Lookup(name=name, area=area, state=state, self_entity_id=self_entity_id)
+    def device(device_id: str) -> str | None:
+        found = dev_reg.async_get(device_id)
+        return (found.name_by_user or found.name) if found else None
+
+    return Lookup(name=name, area=area, state=state, device=device, self_entity_id=self_entity_id)
 
 
 def _collect_items(
@@ -131,6 +139,9 @@ def _collect_items(
                 area_source=area_source,
                 entities=entities,
                 last_triggered=last.isoformat() if hasattr(last, "isoformat") else last,
+                config_hash=hashlib.sha1(
+                    json.dumps(config, sort_keys=True, default=str).encode()
+                ).hexdigest()[:12],
                 explanation=explain(
                     config,
                     _lookup(hass, ent_reg, dev_reg, area_names, entity_id),
@@ -140,6 +151,91 @@ def _collect_items(
         )
     items.sort(key=lambda item: item.name.casefold())
     return items
+
+
+# Entities people operate themselves, in the order a room chapter lists them.
+CONTROL_DOMAINS = ("light", "cover", "climate", "fan", "switch", "media_player", "lock", "vacuum")
+
+
+def _controls(
+    hass: HomeAssistant, ent_reg: er.EntityRegistry, dev_reg: dr.DeviceRegistry
+) -> list[dict[str, Any]]:
+    """Visible entities a person can switch or set, with their area."""
+    found = []
+    for entry in ent_reg.entities.values():
+        if entry.domain not in CONTROL_DOMAINS:
+            continue
+        if (
+            entry.disabled_by
+            or entry.hidden_by
+            or entry.entity_category
+            in (
+                EntityCategory.CONFIG,
+                EntityCategory.DIAGNOSTIC,
+            )
+        ):
+            continue
+        state = hass.states.get(entry.entity_id)
+        found.append(
+            {
+                "entity_id": entry.entity_id,
+                "domain": entry.domain,
+                "name": state.name
+                if state
+                else (entry.name or entry.original_name or entry.entity_id),
+                "area_id": _entity_area(entry.entity_id, ent_reg, dev_reg),
+            }
+        )
+    found.sort(key=lambda c: (CONTROL_DOMAINS.index(c["domain"]), c["name"].casefold()))
+    return found
+
+
+def _scenes(
+    hass: HomeAssistant, ent_reg: er.EntityRegistry, dev_reg: dr.DeviceRegistry
+) -> list[dict[str, Any]]:
+    """Scenes with their area: assigned, or taken from the entities they set."""
+    scenes = []
+    for state in hass.states.async_all("scene"):
+        area_id = _entity_area(state.entity_id, ent_reg, dev_reg)
+        source = "assigned" if area_id else None
+        if not area_id:
+            members = [e for e in state.attributes.get("entity_id", []) if isinstance(e, str)]
+            area_id = most_common(_entity_area(e, ent_reg, dev_reg) for e in members)
+            source = "derived" if area_id else None
+        scenes.append(
+            {
+                "entity_id": state.entity_id,
+                "name": state.name,
+                "area_id": area_id,
+                "area_source": source,
+            }
+        )
+    scenes.sort(key=lambda s: s["name"].casefold())
+    return scenes
+
+
+def _devices(hass: HomeAssistant, dev_reg: dr.DeviceRegistry) -> list[dict[str, Any]]:
+    """Physical and virtual devices for the device index."""
+    devices = []
+    for device in dev_reg.devices.values():
+        if device.disabled_by or device.entry_type == dr.DeviceEntryType.SERVICE:
+            continue
+        integrations = []
+        for entry_id in device.config_entries:
+            if entry := hass.config_entries.async_get_entry(entry_id):
+                integrations.append(entry.title or entry.domain)
+        devices.append(
+            {
+                "device_id": device.id,
+                "name": device.name_by_user or device.name or "?",
+                "manufacturer": device.manufacturer,
+                "model": device.model,
+                "area_id": device.area_id,
+                "integration": ", ".join(dict.fromkeys(integrations)),
+            }
+        )
+    devices.sort(key=lambda d: d["name"].casefold())
+    return devices
 
 
 def collect(hass: HomeAssistant) -> dict[str, Any]:
@@ -194,5 +290,8 @@ def collect(hass: HomeAssistant) -> dict[str, Any]:
         },
         "automations": [asdict(item) for item in automations],
         "scripts": [asdict(item) for item in scripts],
+        "controls": _controls(hass, ent_reg, dev_reg),
+        "scenes": _scenes(hass, ent_reg, dev_reg),
+        "devices": _devices(hass, dev_reg),
         "hints": hints,
     }

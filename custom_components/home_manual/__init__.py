@@ -19,6 +19,7 @@ from .const import (
     PANEL_TITLES,
     PANEL_URL_PATH,
 )
+from .store import ManualStore
 from .websocket import async_register as async_register_websocket
 
 FRONTEND_DIR = Path(__file__).parent / "frontend"
@@ -27,6 +28,11 @@ FRONTEND_DIR = Path(__file__).parent / "frontend"
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Home Manual from a config entry."""
     data = hass.data.setdefault(DOMAIN, {})
+
+    if "store" not in data:
+        store = ManualStore(hass)
+        await store.async_load()
+        data["store"] = store
 
     if not data.get("static_registered"):
         await hass.http.async_register_static_paths(
