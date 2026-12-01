@@ -566,3 +566,15 @@ def test_template_trigger_reads_as_as_soon_as() -> None:
         }
     )
     assert result.rules[0].when == ["sobald Heizungsdruck unter 1 liegt"]
+
+
+def test_template_negations_read_naturally() -> None:
+    result = _cond(
+        "{{ trigger.to_state.state not in ['unknown', 'unavailable', ''] "
+        "and states('light.stairs') != 'off' }}"
+    )
+    assert result.partial == []
+    assert result.rules[0].only_if == [
+        "der neue Zustand nicht „unbekannt oder nicht erreichbar“ ist"
+        " und Treppenhaus nicht „aus“ ist"
+    ]

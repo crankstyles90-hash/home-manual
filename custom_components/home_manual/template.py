@@ -235,12 +235,10 @@ class TemplateReader:
         # states('x') == 'on' / != / in [...] / not in [...]
         m = re.fullmatch(r"states\(\s*" + _STR + r"\s*\)\s*(==|!=)\s*" + _STR, a)
         if m and re.fullmatch(_ENTITY, _s(m, 1)):
-            text = self._is(_s(m, 1), [_s(m, 4)])
-            return text if m.group(3) == "==" else self.w("cond_not", inner=text)
+            return self._is(_s(m, 1), [_s(m, 4)], negate=m.group(3) == "!=")
         m = re.fullmatch(r"states\(\s*" + _STR + r"\s*\)\s*(not in|in)\s*" + _LIST, a)
         if m and re.fullmatch(_ENTITY, _s(m, 1)):
-            text = self._is(_s(m, 1), _strings(m.group(4)))
-            return text if m.group(3) == "in" else self.w("cond_not", inner=text)
+            return self._is(_s(m, 1), _strings(m.group(4)), negate=m.group(3) == "not in")
 
         # states('x')|float > 20   (also state_attr(...)|float)
         m = re.fullmatch(
@@ -303,21 +301,22 @@ class TemplateReader:
         m = re.fullmatch(r"trigger\.(to_state|from_state)\.state\s*(==|!=)\s*" + _STR, a)
         if m:
             key = "tpl_new_state" if m.group(1) == "to_state" else "tpl_old_state"
-            text = self.w(key, state=self.state_word(_s(m, 3)))
-            return text if m.group(2) == "==" else self.w("cond_not", inner=text)
+            key += "_not" if m.group(2) == "!=" else ""
+            return self.w(key, state=self.state_word(_s(m, 3)))
         m = re.fullmatch(r"trigger\.(to_state|from_state)\.state\s*(not in|in)\s*" + _LIST, a)
         if m:
             key = "tpl_new_state" if m.group(1) == "to_state" else "tpl_old_state"
-            states = self.join([self.state_word(s) for s in _strings(m.group(3))], "or")
-            text = self.w(key, state=states)
-            return text if m.group(2) == "in" else self.w("cond_not", inner=text)
+            key += "_not" if m.group(2) == "not in" else ""
+            states = self.join([self.state_word(s) for s in _strings(m.group(3)) if s], "or")
+            return self.w(key, state=states)
         return None
 
     # -- helpers ----------------------------------------------------------
 
-    def _is(self, entity_id: str, states: list[str]) -> str:
-        state = self.join([self.state_word(s) for s in states], "or")
-        return self.w("cond_state", name=self.name(entity_id), state=state)
+    def _is(self, entity_id: str, states: list[str], negate: bool = False) -> str:
+        state = self.join([self.state_word(s) for s in states if s], "or")
+        key = "cond_state_not" if negate else "cond_state"
+        return self.w(key, name=self.name(entity_id), state=state)
 
     def _compare(self, subject: str, op: str, value: str) -> str:
         number = self.number(float(value)) if "." in value else value
