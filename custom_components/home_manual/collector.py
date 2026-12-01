@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from homeassistant.const import STATE_OFF
+from homeassistant.const import STATE_OFF, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -17,7 +17,12 @@ from homeassistant.helpers import (
     floor_registry as fr,
 )
 
-from .references import most_common, referenced_areas, referenced_entities
+from .references import (
+    action_entities,
+    most_common,
+    referenced_areas,
+    referenced_entities,
+)
 
 
 @dataclass(slots=True)
@@ -73,11 +78,15 @@ def _collect_items(
         if (entry := ent_reg.async_get(entity_id)) and entry.area_id:
             area_id, area_source = entry.area_id, "assigned"
         else:
-            candidates = referenced_areas(config) + [
-                _entity_area(e, ent_reg, dev_reg) for e in entities
-            ]
-            if derived := most_common(candidates):
-                area_id, area_source = derived, "derived"
+            # Prefer what the automation acts on; fall back to everything it uses.
+            acted_on = [e for e in action_entities(config) if e != entity_id]
+            for pool in (acted_on, entities):
+                candidates = referenced_areas(config) + [
+                    _entity_area(e, ent_reg, dev_reg) for e in pool
+                ]
+                if derived := most_common(candidates):
+                    area_id, area_source = derived, "derived"
+                    break
 
         last = state.attributes.get("last_triggered") if state else None
         items.append(
@@ -85,7 +94,11 @@ def _collect_items(
                 entity_id=entity_id,
                 name=(state.name if state else None) or config.get("alias") or entity_id,
                 description=config.get("description") or None,
-                enabled=bool(state) and state.state != STATE_OFF,
+                # A script is "off" whenever it is not running, so only
+                # automations can be switched off in the user's sense.
+                enabled=bool(state)
+                and state.state != STATE_UNAVAILABLE
+                and (domain != "automation" or state.state != STATE_OFF),
                 area_id=area_id,
                 area_source=area_source,
                 entities=entities,

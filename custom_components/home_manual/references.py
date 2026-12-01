@@ -74,6 +74,25 @@ def referenced_entities(config: dict[str, Any] | None) -> list[str]:
     return found
 
 
+def action_entities(config: dict[str, Any] | None) -> list[str]:
+    """Return the entity ids an automation or script acts on.
+
+    Only the action part counts (``actions``/``action`` for automations,
+    ``sequence`` for scripts). Triggers and conditions say *when*
+    something happens, the actions say *where*.
+    """
+    if not config:
+        return []
+    found: list[str] = []
+    for key in ("actions", "action", "sequence"):
+        part = config.get(key)
+        if isinstance(part, (list, dict)):
+            for entity_id in referenced_entities({"_": part}):
+                if entity_id not in found:
+                    found.append(entity_id)
+    return found
+
+
 def referenced_areas(config: dict[str, Any] | None) -> list[str]:
     """Return area ids that a config targets directly (e.g. target.area_id)."""
     if not config:

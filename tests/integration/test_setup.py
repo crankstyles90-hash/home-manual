@@ -94,3 +94,17 @@ async def test_unload_removes_panel(hass: HomeAssistant) -> None:
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert PANEL_URL_PATH not in hass.data["frontend_panels"]
+
+
+async def test_idle_script_counts_as_enabled(hass: HomeAssistant, hass_ws_client: Any) -> None:
+    await _setup(hass)
+    assert await async_setup_component(
+        hass, "script", {"script": {"idle": {"sequence": [{"delay": 0}]}}}
+    )
+    await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "home_manual/overview"})
+    msg = await client.receive_json()
+    script = msg["result"]["scripts"][0]
+    assert script["entity_id"] == "script.idle"
+    assert script["enabled"] is True

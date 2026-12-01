@@ -79,3 +79,17 @@ def test_most_common() -> None:
     assert references.most_common(["wohnzimmer", None, "kueche", "wohnzimmer"]) == "wohnzimmer"
     assert references.most_common(["bad", "wc"]) == "bad"
     assert references.most_common([None, ""]) is None
+
+
+def test_action_entities_ignore_triggers() -> None:
+    config = {
+        "triggers": [{"trigger": "state", "entity_id": "event.doorbell_person"}],
+        "conditions": [{"condition": "state", "entity_id": "sun.sun", "state": "below_horizon"}],
+        "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.stairs"}}],
+    }
+    assert references.action_entities(config) == ["light.stairs"]
+
+
+def test_action_entities_for_scripts() -> None:
+    config = {"sequence": [{"action": "cover.close_cover", "entity_id": "cover.bath"}]}
+    assert references.action_entities(config) == ["cover.bath"]
