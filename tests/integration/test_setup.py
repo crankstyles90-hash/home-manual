@@ -37,7 +37,8 @@ async def _setup(hass: HomeAssistant) -> None:
                     "id": "morning",
                     "alias": "Rollläden morgens öffnen",
                     "description": "Öffnet die Rollläden.",
-                    "triggers": [{"trigger": "time", "at": "07:00:00"}],
+                    # An event trigger keeps the test free of lingering timers.
+                    "triggers": [{"trigger": "event", "event_type": "morning"}],
                     "actions": [
                         {"action": "cover.open_cover", "target": {"entity_id": cover.entity_id}}
                     ],
