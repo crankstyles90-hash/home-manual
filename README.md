@@ -38,9 +38,19 @@ Requires Home Assistant 2026.11 or newer.
 | --- | --- |
 | 0.0.x | Groundwork: integration, panel, automations per room, print view |
 | 0.1 ✅ | Plain-language sentences for the most common triggers and actions |
+| 0.2 ✅ | Tested against 2,500+ public automations; simple templates understood |
 | 0.5 | Room chapters with controls and scenes, device index, emergency sheet, change log |
 | 1.0 | English and German complete, Marketplace release |
 | 1.x | Optional AI polishing via Home Assistant AI tasks, more languages |
+
+## How well does it explain?
+
+Every change is checked against more than 2,000 automations from public Home Assistant configurations on GitHub (`scripts/coverage.py`). Current result:
+
+- **99.7 %** of automations contain no unknown building block
+- **81 %** are explained completely, without any "custom-written condition" left
+
+Templates (`{{ … }}`) are read, never executed. Simple ones such as `is_state(…)`, `states(…) > 20`, time of day, weekdays or trigger details are translated; anything more complex is labelled honestly.
 
 ## Help wanted
 

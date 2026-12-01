@@ -16,6 +16,20 @@ from dataclasses import asdict, dataclass, field
 import re
 from typing import Any
 
+try:
+    from .template import TemplateReader
+except ImportError:  # loaded as a single file (tests, corpus tools)
+    import importlib.util
+    from pathlib import Path
+
+    _spec = importlib.util.spec_from_file_location(
+        "hm_template", Path(__file__).with_name("template.py")
+    )
+    assert _spec and _spec.loader
+    _template = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_template)
+    TemplateReader = _template.TemplateReader
+
 # ---------------------------------------------------------------------------
 # Lookup: what the engine may ask about the home
 # ---------------------------------------------------------------------------
@@ -28,6 +42,7 @@ class Lookup:
     name: Callable[[str], str | None] = lambda entity_id: None
     area: Callable[[str], str | None] = lambda entity_id: None
     state: Callable[[str], str | None] = lambda entity_id: None
+    device: Callable[[str], str | None] = lambda device_id: None
     self_entity_id: str | None = None
 
 
@@ -69,6 +84,64 @@ T: dict[str, dict[str, str]] = {
         # conditions
         "cond_state": "{name} „{state}“ ist|{name} „{state}“ sind",
         "cond_state_any": "eines von {name} „{state}“ ist",
+        "tpl_trigger": "sobald {cond}",
+        "tpl_guard": "die Daten des Auslösers vollständig sind",
+        "tpl_more": "eine weitere selbst geschriebene Bedingung erfüllt ist",
+        "tpl_changed": "sich der Zustand wirklich geändert hat",
+        "tpl_wait_ok": "das Warten erfolgreich war",
+        "tpl_wait_timeout": "die Wartezeit ohne Ereignis abgelaufen ist",
+        "tpl_repeat": "es der {n}. Durchlauf ist",
+        "tpl_event_type": "das Ereignis „{event}“ war",
+        "tpl_same": "{a} und {b} denselben Zustand haben",
+        "tpl_trigger_is": "das auslösende Gerät „{state}“ ist",
+        "tpl_always": "immer",
+        "tpl_attr": "{attr} von {name} „{value}“ ist",
+        "tpl_attr_of": "{attr} von {name}",
+        "tpl_has_value": "{name} einen gültigen Wert hat",
+        "tpl_eq": "{name} gleich {value} ist",
+        "tpl_ne": "{name} nicht {value} ist",
+        "tpl_gt": "{name} über {value} liegt",
+        "tpl_ge": "{name} mindestens {value} ist",
+        "tpl_lt": "{name} unter {value} liegt",
+        "tpl_le": "{name} höchstens {value} ist",
+        "tpl_hour": "es gerade {hour} Uhr ist",
+        "tpl_trigger_entity": "es durch {name} ausgelöst wurde",
+        "tpl_new_state": "der neue Zustand „{state}“ ist",
+        "tpl_old_state": "der vorherige Zustand „{state}“ war",
+        "workdays": "an Werktagen",
+        "weekend": "am Wochenende",
+        "mqtt": "wenn eine MQTT-Nachricht zu „{topic}“ ankommt",
+        "device_trigger": "wenn {device} „{what}“ meldet",
+        "a_device": "ein Gerät",
+        "tag": "wenn ein NFC-Tag gescannt wird",
+        "calendar_start": "wenn ein Termin in {name} beginnt",
+        "calendar_end": "wenn ein Termin in {name} endet",
+        "conversation": "wenn jemand zum Sprachassistenten „{sentence}“ sagt",
+        "generic_trigger": "wenn {names} „{what}“ meldet",
+        "fire_event": "das Ereignis „{event}“ wird ausgelöst",
+        "template_service": "eine per Vorlage gewählte Aktion wird ausgeführt",
+        "device_action": "{device}: „{what}“",
+        "mqtt_publish": "eine MQTT-Nachricht wird an „{topic}“ gesendet",
+        "press": "{names} wird gedrückt|{names} werden gedrückt",
+        "timer_start": "{names} startet|{names} starten",
+        "timer_cancel": "{names} wird abgebrochen|{names} werden abgebrochen",
+        "timer_pause": "{names} wird angehalten|{names} werden angehalten",
+        "fan_percent": "{names} läuft mit {value} %|{names} laufen mit {value} %",
+        "repairs_create": "ein Hinweis unter „Reparaturen“ wird angelegt",
+        "repairs_remove": "ein Hinweis unter „Reparaturen“ wird entfernt",
+        "vacuum_start": "{names} beginnt zu saugen|{names} beginnen zu saugen",
+        "vacuum_dock": "{names} fährt zur Ladestation|{names} fahren zur Ladestation",
+        "vacuum_stop": "{names} hält an|{names} halten an",
+        "arm_away": "{names} wird scharf geschaltet (abwesend)|{names} werden scharf geschaltet (abwesend)",
+        "arm_home": "{names} wird scharf geschaltet (zu Hause)|{names} werden scharf geschaltet (zu Hause)",
+        "arm_night": "{names} wird scharf geschaltet (Nacht)|{names} werden scharf geschaltet (Nacht)",
+        "disarm": "{names} wird unscharf geschaltet|{names} werden unscharf geschaltet",
+        "preset": "{names} wechselt in den Modus „{value}“|{names} wechseln in den Modus „{value}“",
+        "update_entity": "{names} wird aktualisiert|{names} werden aktualisiert",
+        "dismiss": "eine Meldung in Home Assistant wird entfernt",
+        "increment": "{names} zählt eins hoch|{names} zählen eins hoch",
+        "decrement": "{names} zählt eins herunter|{names} zählen eins herunter",
+        "snapshot": "ein Foto von {names} wird gespeichert",
         "chosen": "die übergebenen Geräte",
         "service_generic": "die Aktion „{verb}“ von {domain} wird ausgeführt",
         "service_generic_target": "für {names} wird die Aktion „{verb}“ ausgeführt",
@@ -77,7 +150,7 @@ T: dict[str, dict[str, str]] = {
         "cond_time_between": "zwischen {after} und {before} Uhr",
         "cond_time_after": "nach {after} Uhr",
         "cond_time_before": "vor {before} Uhr",
-        "cond_weekday": "an {days}",
+        "cond_weekday": "{days}",
         "cond_sun_after": "nach {event}",
         "cond_sun_before": "vor {event}",
         "cond_num_below": "{name} unter {value} liegt",
@@ -143,13 +216,13 @@ T: dict[str, dict[str, str]] = {
         "hour": "{n} Stunde|{n} Stunden",
         "short": "ganz kurz",
         # weekdays
-        "mon": "Montag",
-        "tue": "Dienstag",
-        "wed": "Mittwoch",
-        "thu": "Donnerstag",
-        "fri": "Freitag",
-        "sat": "Samstag",
-        "sun": "Sonntag",
+        "mon": "montags",
+        "tue": "dienstags",
+        "wed": "mittwochs",
+        "thu": "donnerstags",
+        "fri": "freitags",
+        "sat": "samstags",
+        "sun": "sonntags",
         # states
         "s_on": "an",
         "s_off": "aus",
@@ -168,6 +241,31 @@ T: dict[str, dict[str, str]] = {
         "s_unavailable": "nicht erreichbar",
         "s_armed_away": "scharf (abwesend)",
         "s_disarmed": "unscharf",
+        "s_armed_home": "scharf (zu Hause)",
+        "s_armed_night": "scharf (Nacht)",
+        "s_triggered": "ausgelöst",
+        "s_pending": "wartend",
+        "s_unknown": "unbekannt",
+        "s_paused": "pausiert",
+        "s_buffering": "lädt",
+        "s_standby": "Standby",
+        "s_docked": "an der Ladestation",
+        "s_cleaning": "saugt",
+        "s_returning": "fährt zurück",
+        "s_heat": "Heizen",
+        "s_cool": "Kühlen",
+        "s_auto": "Automatik",
+        "s_heat_cool": "Heizen/Kühlen",
+        "s_dry": "Entfeuchten",
+        "s_fan_only": "nur Lüfter",
+        "s_jammed": "blockiert",
+        "s_active": "aktiv",
+        "s_problem": "Problem",
+        "source": "{names} wechselt auf die Quelle „{value}“|{names} wechseln auf die Quelle „{value}“",
+        "volume": "{names} wird auf Lautstärke {value} gestellt|{names} werden auf Lautstärke {value} gestellt",
+        "play_media": "auf {names} wird etwas abgespielt",
+        "media_pause": "{names} pausiert|{names} pausieren",
+        "media_play": "{names} spielt weiter|{names} spielen weiter",
     },
     "en": {
         "and": "and",
@@ -201,6 +299,64 @@ T: dict[str, dict[str, str]] = {
         "trigger_template": "when a custom-written rule applies",
         "cond_state": "{name} is “{state}”|{name} are “{state}”",
         "cond_state_any": "one of {name} is “{state}”",
+        "tpl_trigger": "as soon as {cond}",
+        "tpl_guard": "the trigger data is complete",
+        "tpl_more": "a further custom-written condition is met",
+        "tpl_changed": "the state really changed",
+        "tpl_wait_ok": "the wait was successful",
+        "tpl_wait_timeout": "the wait timed out without an event",
+        "tpl_repeat": "it is pass number {n}",
+        "tpl_event_type": "the event was “{event}”",
+        "tpl_same": "{a} and {b} have the same state",
+        "tpl_trigger_is": "the triggering device is “{state}”",
+        "tpl_always": "always",
+        "tpl_attr": "the {attr} of {name} is “{value}”",
+        "tpl_attr_of": "the {attr} of {name}",
+        "tpl_has_value": "{name} has a valid value",
+        "tpl_eq": "{name} equals {value}",
+        "tpl_ne": "{name} is not {value}",
+        "tpl_gt": "{name} is above {value}",
+        "tpl_ge": "{name} is at least {value}",
+        "tpl_lt": "{name} is below {value}",
+        "tpl_le": "{name} is at most {value}",
+        "tpl_hour": "it is {hour} o'clock",
+        "tpl_trigger_entity": "it was triggered by {name}",
+        "tpl_new_state": "the new state is “{state}”",
+        "tpl_old_state": "the previous state was “{state}”",
+        "workdays": "weekdays",
+        "weekend": "weekends",
+        "mqtt": "when an MQTT message arrives on “{topic}”",
+        "device_trigger": "when {device} reports “{what}”",
+        "a_device": "a device",
+        "tag": "when an NFC tag is scanned",
+        "calendar_start": "when an event in {name} starts",
+        "calendar_end": "when an event in {name} ends",
+        "conversation": "when someone says “{sentence}” to the voice assistant",
+        "generic_trigger": "when {names} reports “{what}”",
+        "fire_event": "the event “{event}” is fired",
+        "template_service": "an action chosen by a template runs",
+        "device_action": "{device}: “{what}”",
+        "mqtt_publish": "an MQTT message is sent to “{topic}”",
+        "press": "{names} is pressed|{names} are pressed",
+        "timer_start": "{names} starts|{names} start",
+        "timer_cancel": "{names} is cancelled|{names} are cancelled",
+        "timer_pause": "{names} is paused|{names} are paused",
+        "fan_percent": "{names} runs at {value} %|{names} run at {value} %",
+        "repairs_create": "an entry under “Repairs” is created",
+        "repairs_remove": "an entry under “Repairs” is removed",
+        "vacuum_start": "{names} starts cleaning|{names} start cleaning",
+        "vacuum_dock": "{names} returns to its dock|{names} return to their docks",
+        "vacuum_stop": "{names} stops|{names} stop",
+        "arm_away": "{names} is armed (away)|{names} are armed (away)",
+        "arm_home": "{names} is armed (home)|{names} are armed (home)",
+        "arm_night": "{names} is armed (night)|{names} are armed (night)",
+        "disarm": "{names} is disarmed|{names} are disarmed",
+        "preset": "{names} switches to mode “{value}”|{names} switch to mode “{value}”",
+        "update_entity": "{names} is refreshed|{names} are refreshed",
+        "dismiss": "a notification in Home Assistant is removed",
+        "increment": "{names} counts up by one|{names} count up by one",
+        "decrement": "{names} counts down by one|{names} count down by one",
+        "snapshot": "a snapshot of {names} is saved",
         "chosen": "the devices passed in",
         "service_generic": "the action “{verb}” of {domain} runs",
         "service_generic_target": "the action “{verb}” runs for {names}",
@@ -271,13 +427,13 @@ T: dict[str, dict[str, str]] = {
         "min": "{n} minute|{n} minutes",
         "hour": "{n} hour|{n} hours",
         "short": "a moment",
-        "mon": "Monday",
-        "tue": "Tuesday",
-        "wed": "Wednesday",
-        "thu": "Thursday",
-        "fri": "Friday",
-        "sat": "Saturday",
-        "sun": "Sunday",
+        "mon": "Mondays",
+        "tue": "Tuesdays",
+        "wed": "Wednesdays",
+        "thu": "Thursdays",
+        "fri": "Fridays",
+        "sat": "Saturdays",
+        "sun": "Sundays",
         "s_on": "on",
         "s_off": "off",
         "s_open": "open",
@@ -295,6 +451,31 @@ T: dict[str, dict[str, str]] = {
         "s_unavailable": "unavailable",
         "s_armed_away": "armed (away)",
         "s_disarmed": "disarmed",
+        "s_armed_home": "armed (home)",
+        "s_armed_night": "armed (night)",
+        "s_triggered": "triggered",
+        "s_pending": "pending",
+        "s_unknown": "unknown",
+        "s_paused": "paused",
+        "s_buffering": "buffering",
+        "s_standby": "standby",
+        "s_docked": "docked",
+        "s_cleaning": "cleaning",
+        "s_returning": "returning",
+        "s_heat": "heat",
+        "s_cool": "cool",
+        "s_auto": "auto",
+        "s_heat_cool": "heat/cool",
+        "s_dry": "dry",
+        "s_fan_only": "fan only",
+        "s_jammed": "jammed",
+        "s_active": "active",
+        "s_problem": "problem",
+        "source": "{names} switches to source “{value}”|{names} switch to source “{value}”",
+        "volume": "{names} is set to volume {value}|{names} are set to volume {value}",
+        "play_media": "something is played on {names}",
+        "media_pause": "{names} pauses|{names} pause",
+        "media_play": "{names} resumes|{names} resume",
     },
 }
 
@@ -355,6 +536,9 @@ class _Explainer:
         self.t = T.get(language.split("-")[0], T["en"])
         self.unknown: list[str] = []
         self.partial: list[str] = []
+        self.reader = TemplateReader(
+            self.w, self.t, self.name, self.state_word, self.number, self.join
+        )
 
     # -- helpers ----------------------------------------------------------
 
@@ -457,6 +641,10 @@ class _Explainer:
         phrases: list[str] = []
         times: list[str] = []
         for trig in triggers:
+            if not isinstance(trig, dict):
+                self.miss("trigger:?")
+                phrases.append(self.w("trigger_unknown", kind="?"))
+                continue
             kind = trig.get("trigger") or trig.get("platform") or "?"
             if kind == "time" and all(
                 isinstance(a, str) and re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", a)
@@ -467,7 +655,7 @@ class _Explainer:
             phrases.append(self.trigger(trig, kind))
         if times:
             phrases.insert(0, self.w("daily_at", times=self.join(sorted(set(times)))))
-        return [p for p in phrases if p]
+        return list(dict.fromkeys(p for p in phrases if p))
 
     def trigger(self, trig: dict[str, Any], kind: str) -> str:
         phrase = self._trigger(trig, kind)
@@ -519,8 +707,28 @@ class _Explainer:
             if above is not None:
                 return self.w("num_above", plural, name=names, value=above)
         if kind == "template":
+            read = self.reader.read(str(trig.get("value_template", "")))
+            if read:
+                if self.reader.partly:
+                    self.vague("trigger:template")
+                return self.w("tpl_trigger", cond=read)
             self.vague("trigger:template")
             return self.t["trigger_template"]
+        if kind == "mqtt":
+            return self.w("mqtt", topic=trig.get("topic", "?"))
+        if kind == "device":
+            what = str(trig.get("subtype") or trig.get("type") or "?").replace("_", " ")
+            device = self.names(entities)[0] if entities else self._device(trig)
+            return self.w("device_trigger", device=device, what=what)
+        if kind == "tag":
+            return self.t["tag"]
+        if kind == "calendar":
+            names, _ = self.names(entities)
+            key = "calendar_end" if trig.get("event") == "end" else "calendar_start"
+            return self.w(key, name=names)
+        if kind == "conversation":
+            sentences = [f"{x}" for x in _as_list(trig.get("command"))]
+            return self.w("conversation", sentence=self.join(sentences, "or"))
         if kind == "event":
             return self.w("event", event=trig.get("event_type", "?"))
         if kind == "time_pattern":
@@ -544,6 +752,13 @@ class _Explainer:
             if duration:
                 phrase = self.w("for", phrase=phrase, dur=self.duration(duration))
             return phrase
+        if "." in kind and entities:
+            # Integration-specific trigger such as garage_door.opened
+            self.vague(f"trigger:{kind}")
+            names, _ = self.names(entities)
+            return self.w(
+                "generic_trigger", names=names, what=kind.split(".", 1)[1].replace("_", " ")
+            )
         self.miss(f"trigger:{kind}")
         return self.w("trigger_unknown", kind=kind)
 
@@ -552,11 +767,30 @@ class _Explainer:
     def conditions(self, conditions: list[Any]) -> list[str]:
         return [c for c in (self.condition(c) for c in conditions) if c]
 
+    def template_condition(self, template: Any) -> str:
+        if isinstance(template, str):
+            read = self.reader.read(template)
+            if read:
+                if self.reader.partly:
+                    self.vague("condition:template")
+                return read
+        self.vague("condition:template")
+        return self.t["cond_template"]
+
     def condition(self, cond: Any) -> str:
         if isinstance(cond, str):  # shorthand template
-            self.vague("condition:template")
-            return self.t["cond_template"]
+            return self.template_condition(cond)
+        if not isinstance(cond, dict):
+            self.miss("condition:?")
+            return self.w("cond_unknown", kind="?")
+        if "condition" not in cond:
+            for short in ("and", "or", "not"):
+                if short in cond:
+                    cond = {"condition": short, "conditions": cond[short]}
+                    break
         kind = cond.get("condition", "?")
+        if isinstance(kind, str) and "{" in kind:
+            return self.template_condition(kind)
         entities = self.targets(cond)
         if kind == "state":
             names, plural = self.names(entities)
@@ -608,8 +842,11 @@ class _Explainer:
             inner = self.join(self.conditions(_as_list(cond.get("conditions"))), "or")
             return self.w("cond_not", inner=inner)
         if kind == "template":
-            self.vague("condition:template")
-            return self.t["cond_template"]
+            return self.template_condition(cond.get("value_template"))
+        if kind == "device":
+            self.vague("condition:device")
+            what = str(cond.get("type", "?")).replace("_", " ")
+            return self.w("device_action", device=self._device(cond), what=what)
         self.miss(f"condition:{kind}")
         return self.w("cond_unknown", kind=kind)
 
@@ -643,6 +880,17 @@ class _Explainer:
     def action(self, step: dict[str, Any]) -> str:
         if "action" in step or "service" in step:
             return self.service(step)
+        if "service_template" in step:
+            self.vague("action:template")
+            return self.t["template_service"]
+        if "event" in step and isinstance(step["event"], str):
+            return self.w("fire_event", event=step["event"])
+        if "device_id" in step and "type" in step:
+            self.vague("action:device")
+            what = str(step.get("type", "?")).replace("_", " ")
+            return self.w("device_action", device=self._device(step), what=what)
+        if any(k in step for k in ("and", "or", "not")) and "condition" not in step:
+            return self.w("only_continue", cond=self.condition(step))
         if "delay" in step:
             seconds = _seconds(step["delay"])
             if seconds is not None and seconds < 1:
@@ -654,7 +902,7 @@ class _Explainer:
             return self.w("wait", timeout=extra)
         if "choose" in step:
             parts = []
-            for option in _as_list(step["choose"]):
+            for option in [o for o in _as_list(step["choose"]) if isinstance(o, dict)]:
                 cond = self.join(self.conditions(_as_list(option.get("conditions"))))
                 then = "; ".join(self.actions(option.get("sequence")))
                 parts.append(self.w("if", cond=cond, then=then))
@@ -667,7 +915,7 @@ class _Explainer:
             if step.get("else"):
                 text += " – " + self.w("else", otherwise="; ".join(self.actions(step["else"])))
             return text
-        if "repeat" in step:
+        if "repeat" in step and isinstance(step["repeat"], dict):
             return self.w("repeat", inner="; ".join(self.actions(step["repeat"].get("sequence"))))
         if "parallel" in step:
             return self.w("parallel", inner="; ".join(self.actions(step["parallel"])))
@@ -686,8 +934,8 @@ class _Explainer:
     def service(self, step: dict[str, Any]) -> str:
         service = step.get("action") or step.get("service") or ""
         if not isinstance(service, str) or "{" in service or "." not in service:
-            self.miss("action:template")
-            return self.w("action_unknown", kind="template")
+            self.vague("action:template")
+            return self.t["template_service"]
         domain, verb = service.split(".", 1)
         data = step.get("data") or {}
         entities = self.targets(step)
@@ -711,6 +959,12 @@ class _Explainer:
             return self.t["logbook"]
         if domain == "shell_command":
             return self.t["shell"]
+        if domain == "mqtt" and verb == "publish":
+            return self.w("mqtt_publish", topic=data.get("topic", "?"))
+        if domain == "repairs":
+            return self.t["repairs_create" if verb == "create" else "repairs_remove"]
+        if domain == "persistent_notification" and verb == "dismiss":
+            return self.t["dismiss"]
         if domain == "persistent_notification" and verb == "create":
             return self.t["ha_notification"]
         if domain == "counter" and (entities or _has_template_target(step)):
@@ -769,6 +1023,33 @@ class _Explainer:
             "unlock": "unlock",
             "open": "unlock",
         }.get(verb)
+        extra = {
+            "press": "press",
+            "start": "vacuum_start" if domain == "vacuum" else "timer_start",
+            "cancel": "timer_cancel",
+            "pause": "timer_pause" if domain == "timer" else "vacuum_stop",
+            "return_to_base": "vacuum_dock",
+            "alarm_arm_away": "arm_away",
+            "alarm_arm_home": "arm_home",
+            "alarm_arm_night": "arm_night",
+            "alarm_disarm": "disarm",
+            "update_entity": "update_entity",
+            "increment": "increment",
+            "decrement": "decrement",
+            "snapshot": "snapshot",
+        }.get(verb)
+        if domain == "vacuum" and verb == "stop":
+            extra = "vacuum_stop"
+        if extra:
+            return self.w(extra, plural, names=names)
+        if verb == "set_percentage" and "percentage" in data:
+            return self.w("fan_percent", plural, names=names, value=data["percentage"])
+        if verb in ("set_preset_mode", "set_hvac_mode", "set_fan_mode", "set_operation_mode"):
+            mode = next((v for k, v in data.items() if k.endswith("_mode")), "?")
+            if isinstance(mode, str) and "{" in mode:
+                self.vague("action:template")
+                mode = "…"
+            return self.w("preset", plural, names=names, value=self.state_word(mode))
         if verb == "set_cover_position":
             return self.w("position", plural, names=names, value=data.get("position", "?"))
         if verb == "turn_on" and "brightness_pct" in data:
@@ -783,12 +1064,33 @@ class _Explainer:
                 self.vague("action:template")
                 value = "…"
             return self.w("set_value", plural, names=names, value=value)
-        if domain == "media_player":
-            return self.w("media", plural, names=names)
         if key:
             return self.w(key, plural, names=names)
+        if domain == "media_player":
+            if verb == "select_source" and data.get("source"):
+                return self.w("source", plural, names=names, value=data["source"])
+            if verb == "volume_set" and "volume_level" in data:
+                level = data["volume_level"]
+                if isinstance(level, (int, float)):
+                    level = f"{round(level * 100)} %"
+                return self.w("volume", plural, names=names, value=level)
+            if verb == "play_media":
+                return self.w("play_media", names=names)
+            if verb == "media_pause":
+                return self.w("media_pause", plural, names=names)
+            if verb == "media_play":
+                return self.w("media_play", plural, names=names)
+            return self.w("media", plural, names=names)
         self.vague(f"action:{service}")
         return self.w("service_generic_target", names=names, verb=verb.replace("_", " "))
+
+    def _device(self, item: dict[str, Any]) -> str:
+        device_id = item.get("device_id")
+        if isinstance(device_id, str):
+            found = self.lu.device(device_id)
+            if found:
+                return found
+        return self.t["a_device"]
 
     def _notify_target(self, verb: str) -> str:
         device = verb.removeprefix("mobile_app_")

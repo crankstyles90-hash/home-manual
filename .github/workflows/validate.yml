@@ -61,6 +61,20 @@ jobs:
           pip install "$(python -c "import json, os, homeassistant.components.frontend as f; print(json.load(open(os.path.join(os.path.dirname(f.__file__), 'manifest.json')))['requirements'][0])")"
       - run: pytest -q
 
+  coverage:
+    name: Plain-language coverage (public configs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install pyyaml
+      - name: Fetch public Home Assistant configurations
+        run: python scripts/coverage.py --clone "$RUNNER_TEMP/corpus"
+      - name: Explain every automation, fail if coverage drops
+        run: python scripts/coverage.py "$RUNNER_TEMP/corpus" --min-complete 99 --min-clean 78
+
   frontend:
     name: Panel syntax
     runs-on: ubuntu-latest

@@ -179,7 +179,9 @@ def test_template_condition_is_partial_not_unknown() -> None:
     result = run(
         {
             "triggers": [{"trigger": "state", "entity_id": "event.doorbell_detection"}],
-            "conditions": [{"condition": "template", "value_template": "{{ true }}"}],
+            "conditions": [
+                {"condition": "template", "value_template": "{{ states.sun.sun | count > 0 }}"}
+            ],
             "actions": [
                 {"action": "light.turn_on", "target": {"entity_id": "light.stairs"}},
                 {"delay": "00:01:00"},
@@ -314,16 +316,16 @@ def test_position_and_english() -> None:
 def test_unknown_blocks_are_reported_not_guessed() -> None:
     result = run(
         {
-            "triggers": [{"trigger": "mqtt", "topic": "a/b"}],
-            "actions": [{"action": "vacuum.start", "target": {"entity_id": "vacuum.robot"}}],
+            "triggers": [{"trigger": "persistent_notification"}],
+            "actions": [{"action": "robot.dance", "target": {"entity_id": "robot.r2"}}],
         }
     )
     assert not result.complete
-    assert result.unknown == ["trigger:mqtt"]
+    assert result.unknown == ["trigger:persistent_notification"]
     assert "noch nicht erklären" in result.rules[0].when[0]
     # An unknown action is still named factually, never guessed.
-    assert result.partial == ["action:vacuum.start"]
-    assert result.rules[0].then == ["Für Robot wird die Aktion „start“ ausgeführt"]
+    assert result.partial == ["action:robot.dance"]
+    assert result.rules[0].then == ["Für R2 wird die Aktion „dance“ ausgeführt"]
 
 
 def test_script_sequence() -> None:
@@ -347,7 +349,7 @@ def test_template_trigger_shell_counter_and_ha_notification() -> None:
     result = run(
         {
             "triggers": [
-                {"trigger": "template", "value_template": "{{ true }}"},
+                {"trigger": "template", "value_template": "{{ x | length > y }}"},
                 {"trigger": "time_pattern", "minutes": "/15"},
             ],
             "actions": [
@@ -501,3 +503,66 @@ def test_templated_targets_and_device_tracker_names() -> None:
 def test_capitalisation_keeps_brand_names() -> None:
     assert explain_mod._cap("iPad bekommt einen Steuerbefehl") == "iPad bekommt einen Steuerbefehl"
     assert explain_mod._cap("eine Nachricht") == "Eine Nachricht"
+
+
+def _cond(template: str):
+    return run(
+        {
+            "triggers": [{"trigger": "webhook", "webhook_id": "x"}],
+            "conditions": [{"condition": "template", "value_template": template}],
+            "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.stairs"}}],
+        }
+    )
+
+
+def test_template_is_state_and_numbers() -> None:
+    result = _cond(
+        "{{ is_state('light.stairs', 'on') and states('sensor.heating_pressure')|float > 1.5 }}"
+    )
+    assert result.partial == []
+    assert result.rules[0].only_if == ["Treppenhaus „an“ ist und Heizungsdruck über 1,5 liegt"]
+
+
+def test_template_time_weekday_and_guards() -> None:
+    result = _cond(
+        "{{ trigger.to_state is not none and now().hour >= 22 and now().weekday() < 5 }}"
+    )
+    assert result.partial == []
+    assert result.rules[0].only_if == ["nach 22:00 Uhr und an Werktagen"]
+
+
+def test_template_only_guards() -> None:
+    result = _cond("{{ trigger.to_state is not none and trigger.from_state is not none }}")
+    assert result.rules[0].only_if == ["die Daten des Auslösers vollständig sind"]
+
+
+def test_template_partly_understood_keeps_known_parts() -> None:
+    result = _cond(
+        "{{ is_state('sun.sun', 'below_horizon') and "
+        "(trigger.to_state.attributes.event_type in ['person', 'face']) }}"
+    )
+    assert result.partial == ["condition:template"]
+    assert result.rules[0].only_if == [
+        "Sun „unter dem Horizont“ ist und eine weitere selbst geschriebene Bedingung erfüllt ist"
+    ]
+
+
+def test_template_not_understood_stays_honest() -> None:
+    result = _cond("{% set x = 1 %}{{ x > 0 }}")
+    assert result.partial == ["condition:template"]
+    assert result.rules[0].only_if == ["eine selbst geschriebene Bedingung erfüllt ist"]
+
+
+def test_template_trigger_reads_as_as_soon_as() -> None:
+    result = run(
+        {
+            "triggers": [
+                {
+                    "trigger": "template",
+                    "value_template": "{{ states('sensor.heating_pressure')|float < 1 }}",
+                }
+            ],
+            "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.stairs"}}],
+        }
+    )
+    assert result.rules[0].when == ["sobald Heizungsdruck unter 1 liegt"]
