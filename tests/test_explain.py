@@ -117,7 +117,7 @@ def test_sunset_offset_groups_many_covers() -> None:
     assert result.complete
     assert result.rules[0].when == ["15 Minuten nach Sonnenuntergang"]
     assert result.rules[0].then == [
-        "5 Rollläden/Fenster in Bad, Küche, Schlafzimmer, WC und Wohnzimmer schließen sich"
+        "5 Rollläden/Fenster (Bad, Küche, Schlafzimmer, WC und Wohnzimmer) schließen sich"
     ]
 
 
@@ -439,7 +439,7 @@ def test_consecutive_same_actions_are_merged_and_deduplicated() -> None:
         }
     )
     assert result.rules[0].then == [
-        "4 Rollläden/Fenster in Bad, Küche, WC und Wohnzimmer schließen sich",
+        "4 Rollläden/Fenster (Bad, Küche, WC und Wohnzimmer) schließen sich",
         "Tablet bekommt einen Steuerbefehl",
     ]
 
@@ -496,3 +496,8 @@ def test_templated_targets_and_device_tracker_names() -> None:
         "Die übergebenen Geräte halten an",
         "Eine Nachricht geht an Phone of Sam",
     ]
+
+
+def test_capitalisation_keeps_brand_names() -> None:
+    assert explain_mod._cap("iPad bekommt einen Steuerbefehl") == "iPad bekommt einen Steuerbefehl"
+    assert explain_mod._cap("eine Nachricht") == "Eine Nachricht"

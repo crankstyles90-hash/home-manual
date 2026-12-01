@@ -128,7 +128,7 @@ T: dict[str, dict[str, str]] = {
         "parallel": "gleichzeitig: {inner}",
         "action_unknown": "ein Schritt, den das Hausbuch noch nicht erklären kann ({kind})",
         "and_more": "{shown} und {rest} weitere",
-        "group": "{count} {what} in {areas}",
+        "group": "{count} {what} ({areas})",
         "group_noarea": "{count} {what}",
         # nouns for groups
         "n_cover": "Rollläden/Fenster",
@@ -259,7 +259,7 @@ T: dict[str, dict[str, str]] = {
         "parallel": "at the same time: {inner}",
         "action_unknown": "a step the manual cannot explain yet ({kind})",
         "and_more": "{shown} and {rest} more",
-        "group": "{count} {what} in {areas}",
+        "group": "{count} {what} ({areas})",
         "group_noarea": "{count} {what}",
         "n_cover": "shutters/windows",
         "n_light": "lights",
@@ -343,7 +343,10 @@ def _as_list(value: Any) -> list[Any]:
 
 
 def _cap(text: str) -> str:
-    return text[:1].upper() + text[1:] if text else text
+    """Capitalise the first letter, but keep names like iPad or eHeizung."""
+    if not text or (len(text) > 1 and text[1].isupper()):
+        return text
+    return text[:1].upper() + text[1:]
 
 
 class _Explainer:
