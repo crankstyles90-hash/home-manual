@@ -1,10 +1,21 @@
 {
   "domain": "home_manual",
   "name": "Home Manual",
-  "codeowners": ["@crankstyles90-hash"],
+  "after_dependencies": [
+    "automation",
+    "script",
+    "scene"
+  ],
+  "codeowners": [
+    "@crankstyles90-hash"
+  ],
   "config_flow": true,
-  "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],
-  "after_dependencies": ["automation", "script", "scene"],
+  "dependencies": [
+    "http",
+    "frontend",
+    "panel_custom",
+    "websocket_api"
+  ],
   "documentation": "https://github.com/crankstyles90-hash/home-manual",
   "integration_type": "service",
   "iot_class": "calculated",
