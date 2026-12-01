@@ -1,0 +1,15 @@
+{
+  "domain": "home_manual",
+  "name": "Home Manual",
+  "codeowners": ["@crankstyles90-hash"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],
+  "after_dependencies": ["automation", "script", "scene"],
+  "documentation": "https://github.com/crankstyles90-hash/home-manual",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/crankstyles90-hash/home-manual/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.0.1"
+}

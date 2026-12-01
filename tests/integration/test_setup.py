@@ -1,0 +1,95 @@
+"""End-to-end test: set up the integration and query the overview."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    entity_registry as er,
+    floor_registry as fr,
+)
+from homeassistant.setup import async_setup_component
+import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.home_manual.const import DOMAIN, PANEL_URL_PATH
+
+pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
+
+
+async def _setup(hass: HomeAssistant) -> None:
+    hass.config.language = "de"
+    floor = fr.async_get(hass).async_create("Obergeschoss", level=1)
+    area = ar.async_get(hass).async_create("Schlafzimmer", floor_id=floor.floor_id)
+    ent_reg = er.async_get(hass)
+    cover = ent_reg.async_get_or_create("cover", "demo", "bedroom_cover")
+    ent_reg.async_update_entity(cover.entity_id, area_id=area.id)
+    hass.states.async_set(cover.entity_id, "closed")
+
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": [
+                {
+                    "id": "morning",
+                    "alias": "Rollläden morgens öffnen",
+                    "description": "Öffnet die Rollläden.",
+                    "triggers": [{"trigger": "time", "at": "07:00:00"}],
+                    "actions": [
+                        {"action": "cover.open_cover", "target": {"entity_id": cover.entity_id}}
+                    ],
+                },
+                {
+                    "id": "loose",
+                    "alias": "Ohne Raum",
+                    "triggers": [{"trigger": "event", "event_type": "test"}],
+                    "actions": [],
+                },
+            ]
+        },
+    )
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_panel_registered(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    panels = hass.data["frontend_panels"]
+    assert PANEL_URL_PATH in panels
+    assert panels[PANEL_URL_PATH].sidebar_title == "Hausbuch"
+
+
+async def test_overview(hass: HomeAssistant, hass_ws_client: Any) -> None:
+    await _setup(hass)
+    client = await hass_ws_client(hass)
+    await client.send_json_auto_id({"type": "home_manual/overview"})
+    msg = await client.receive_json()
+    assert msg["success"], msg
+    data = msg["result"]
+
+    assert data["counts"]["automations"] == 2
+    assert [f["name"] for f in data["floors"]] == ["Obergeschoss"]
+
+    by_name = {a["name"]: a for a in data["automations"]}
+    morning = by_name["Rollläden morgens öffnen"]
+    assert morning["area_source"] == "derived"
+    assert morning["area_id"] == data["areas"][0]["area_id"]
+    assert morning["description"] == "Öffnet die Rollläden."
+
+    loose = by_name["Ohne Raum"]
+    assert loose["area_id"] is None
+    kinds = {(h["entity_id"], h["kind"]) for h in data["hints"]}
+    assert (loose["entity_id"], "no_description") in kinds
+    assert (loose["entity_id"], "no_area") in kinds
+
+
+async def test_unload_removes_panel(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert PANEL_URL_PATH not in hass.data["frontend_panels"]

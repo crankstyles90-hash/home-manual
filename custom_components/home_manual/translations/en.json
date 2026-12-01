@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home Manual",
+        "description": "Adds a \"Home Manual\" panel to the sidebar. It reads your areas, devices, automations and scripts and turns them into a manual for everyone at home. Nothing in your setup is changed."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Home Manual is already set up."
+    }
+  }
+}

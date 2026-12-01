@@ -1,0 +1,149 @@
+"""Collect everything the manual needs from a running Home Assistant.
+
+The collector only reads. It never changes the configuration.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+from homeassistant.const import STATE_OFF
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+    floor_registry as fr,
+)
+
+from .references import most_common, referenced_areas, referenced_entities
+
+
+@dataclass(slots=True)
+class RunbookItem:
+    """One automation or script as the manual sees it."""
+
+    entity_id: str
+    name: str
+    description: str | None
+    enabled: bool
+    area_id: str | None
+    # "assigned" = the user set an area on the automation itself,
+    # "derived" = we took the most common area of what it controls.
+    area_source: str | None
+    entities: list[str] = field(default_factory=list)
+    last_triggered: str | None = None
+
+
+def _entity_area(
+    entity_id: str, ent_reg: er.EntityRegistry, dev_reg: dr.DeviceRegistry
+) -> str | None:
+    entry = ent_reg.async_get(entity_id)
+    if entry is None:
+        return None
+    if entry.area_id:
+        return entry.area_id
+    if entry.device_id and (device := dev_reg.async_get(entry.device_id)):
+        return device.area_id
+    return None
+
+
+def _component_entities(hass: HomeAssistant, domain: str) -> list[Any]:
+    component = hass.data.get(domain)
+    entities = getattr(component, "entities", None)
+    return list(entities) if entities is not None else []
+
+
+def _collect_items(
+    hass: HomeAssistant,
+    domain: str,
+    ent_reg: er.EntityRegistry,
+    dev_reg: dr.DeviceRegistry,
+) -> list[RunbookItem]:
+    items: list[RunbookItem] = []
+    for entity in _component_entities(hass, domain):
+        config: dict[str, Any] = dict(getattr(entity, "raw_config", None) or {})
+        entity_id: str = entity.entity_id
+        state = hass.states.get(entity_id)
+        entities = [e for e in referenced_entities(config) if e != entity_id]
+
+        area_id: str | None = None
+        area_source: str | None = None
+        if (entry := ent_reg.async_get(entity_id)) and entry.area_id:
+            area_id, area_source = entry.area_id, "assigned"
+        else:
+            candidates = referenced_areas(config) + [
+                _entity_area(e, ent_reg, dev_reg) for e in entities
+            ]
+            if derived := most_common(candidates):
+                area_id, area_source = derived, "derived"
+
+        last = state.attributes.get("last_triggered") if state else None
+        items.append(
+            RunbookItem(
+                entity_id=entity_id,
+                name=(state.name if state else None) or config.get("alias") or entity_id,
+                description=config.get("description") or None,
+                enabled=bool(state) and state.state != STATE_OFF,
+                area_id=area_id,
+                area_source=area_source,
+                entities=entities,
+                last_triggered=last.isoformat() if hasattr(last, "isoformat") else last,
+            )
+        )
+    items.sort(key=lambda item: item.name.casefold())
+    return items
+
+
+def collect(hass: HomeAssistant) -> dict[str, Any]:
+    """Return a JSON-serialisable snapshot of the home."""
+    area_reg = ar.async_get(hass)
+    floor_reg = fr.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    ent_reg = er.async_get(hass)
+
+    floors = sorted(
+        (
+            {"floor_id": f.floor_id, "name": f.name, "level": f.level}
+            for f in floor_reg.async_list_floors()
+        ),
+        key=lambda f: (f["level"] is None, f["level"] or 0, f["name"]),
+    )
+    areas = sorted(
+        (
+            {"area_id": a.id, "name": a.name, "floor_id": a.floor_id}
+            for a in area_reg.async_list_areas()
+        ),
+        key=lambda a: a["name"].casefold(),
+    )
+
+    automations = _collect_items(hass, "automation", ent_reg, dev_reg)
+    scripts = _collect_items(hass, "script", ent_reg, dev_reg)
+
+    hints: list[dict[str, str]] = []
+    for item in automations:
+        if item.area_source != "assigned":
+            hints.append({"entity_id": item.entity_id, "kind": "no_area"})
+        if not item.description:
+            hints.append({"entity_id": item.entity_id, "kind": "no_description"})
+        if not item.enabled:
+            hints.append({"entity_id": item.entity_id, "kind": "disabled"})
+
+    return {
+        "language": hass.config.language,
+        "location_name": hass.config.location_name,
+        "floors": floors,
+        "areas": areas,
+        "counts": {
+            "areas": len(areas),
+            "devices": len(dev_reg.devices),
+            "entities": len(ent_reg.entities),
+            "automations": len(automations),
+            "scripts": len(scripts),
+            "scenes": len(hass.states.async_entity_ids("scene")),
+        },
+        "automations": [asdict(item) for item in automations],
+        "scripts": [asdict(item) for item in scripts],
+        "hints": hints,
+    }

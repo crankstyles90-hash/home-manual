@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hausbuch",
+        "description": "Fügt der Seitenleiste ein „Hausbuch“ hinzu. Es liest Räume, Geräte, Automationen und Skripte aus und macht daraus ein Handbuch für alle im Haus. An deiner Konfiguration wird nichts verändert."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Das Hausbuch ist bereits eingerichtet."
+    }
+  }
+}
